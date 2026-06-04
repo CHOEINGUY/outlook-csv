@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>한백 주소록 변환기</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f5f5f5;
+      color: #222;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 2px 16px rgba(0,0,0,0.08);
+      padding: 40px;
+      width: 100%;
+      max-width: 520px;
+    }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .desc {
+      font-size: 14px;
+      color: #666;
+      margin-bottom: 32px;
+      line-height: 1.6;
+    }
+
+    .drop-zone {
+      border: 2px dashed #d0d0d0;
+      border-radius: 8px;
+      padding: 40px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 24px;
+    }
+
+    .drop-zone:hover, .drop-zone.drag-over {
+      border-color: #3b82f6;
+      background: #eff6ff;
+    }
+
+    .drop-zone .icon {
+      font-size: 36px;
+      margin-bottom: 10px;
+    }
+
+    .drop-zone p {
+      font-size: 14px;
+      color: #555;
+    }
+
+    .drop-zone span {
+      color: #3b82f6;
+      font-weight: 600;
+    }
+
+    #file-input { display: none; }
+
+    .file-name {
+      font-size: 13px;
+      color: #3b82f6;
+      background: #eff6ff;
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 16px;
+      display: none;
+    }
+
+    .status {
+      font-size: 13px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      margin-bottom: 16px;
+      display: none;
+    }
+
+    .status.error { background: #fef2f2; color: #dc2626; }
+    .status.success { background: #f0fdf4; color: #16a34a; }
+    .status.info { background: #eff6ff; color: #2563eb; }
+
+    .btn {
+      width: 100%;
+      padding: 13px;
+      border-radius: 8px;
+      border: none;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .btn-primary {
+      background: #3b82f6;
+      color: #fff;
+    }
+
+    .btn-primary:hover { background: #2563eb; }
+    .btn-primary:disabled { background: #93c5fd; cursor: not-allowed; }
+
+    .mapping-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 24px;
+    }
+
+    .mapping-table th {
+      text-align: left;
+      padding: 8px 10px;
+      background: #f9fafb;
+      color: #666;
+      font-weight: 600;
+      border-bottom: 1px solid #e5e7eb;
+    }
+
+    .mapping-table td {
+      padding: 7px 10px;
+      border-bottom: 1px solid #f3f4f6;
+      color: #444;
+    }
+
+    .mapping-table tr:last-child td { border-bottom: none; }
+
+    .arrow { color: #9ca3af; margin: 0 4px; }
+
+    .toggle-map {
+      font-size: 12px;
+      color: #3b82f6;
+      cursor: pointer;
+      margin-top: 16px;
+      display: inline-block;
+    }
+
+    .map-section { display: none; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>한백 주소록 변환기</h1>
+    <p class="desc">다음메일에서 내보낸 CSV를 Outlook에서 가져올 수 있는 형식으로 변환합니다.</p>
+
+    <div class="drop-zone" id="drop-zone">
+      <div class="icon">📂</div>
+      <p><span>파일 선택</span> 또는 여기에 CSV를 끌어다 놓으세요</p>
+      <input type="file" id="file-input" accept=".csv">
+    </div>
+
+    <div class="file-name" id="file-name"></div>
+    <div class="status" id="status"></div>
+
+    <button class="btn btn-primary" id="convert-btn" disabled>변환 후 다운로드</button>
+
+    <span class="toggle-map" id="toggle-map">▼ 헤더 매핑 보기</span>
+    <div class="map-section" id="map-section">
+      <table class="mapping-table">
+        <thead>
+          <tr>
+            <th>다음메일 (한글)</th>
+            <th></th>
+            <th>Outlook (영문)</th>
+          </tr>
+        </thead>
+        <tbody id="map-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    // 헤더 매핑 — 내일 아웃룩 양식 받으면 업데이트
+    const HEADER_MAP = {
+      '이름': 'First Name',
+      '전자 우편 주소:휴대용': 'E-mail Address',
+      '전화': 'Mobile Phone',
+      '집 전화 번호': 'Home Phone',
+      '회사 기본 전화': 'Business Phone',
+      '회사': 'Company',
+    };
+
+    let parsedData = null;
+
+    // 매핑 테이블 렌더링
+    const tbody = document.getElementById('map-tbody');
+    Object.entries(HEADER_MAP).forEach(([ko, en]) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td>${ko}</td><td class="arrow">→</td><td>${en}</td>`;
+      tbody.appendChild(tr);
+    });
+
+    // 토글
+    document.getElementById('toggle-map').addEventListener('click', () => {
+      const sec = document.getElementById('map-section');
+      const btn = document.getElementById('toggle-map');
+      const visible = sec.style.display === 'block';
+      sec.style.display = visible ? 'none' : 'block';
+      btn.textContent = visible ? '▼ 헤더 매핑 보기' : '▲ 헤더 매핑 닫기';
+    });
+
+    // 드래그 앤 드롭
+    const dropZone = document.getElementById('drop-zone');
+    dropZone.addEventListener('click', () => document.getElementById('file-input').click());
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+    dropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      dropZone.classList.remove('drag-over');
+      const file = e.dataTransfer.files[0];
+      if (file) handleFile(file);
+    });
+
+    document.getElementById('file-input').addEventListener('change', e => {
+      if (e.target.files[0]) handleFile(e.target.files[0]);
+    });
+
+    function showStatus(msg, type) {
+      const el = document.getElementById('status');
+      el.textContent = msg;
+      el.className = `status ${type}`;
+      el.style.display = 'block';
+    }
+
+    function handleFile(file) {
+      if (!file.name.endsWith('.csv')) {
+        showStatus('CSV 파일만 업로드할 수 있습니다.', 'error');
+        return;
+      }
+
+      const nameEl = document.getElementById('file-name');
+      nameEl.textContent = `📄 ${file.name}`;
+      nameEl.style.display = 'block';
+
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          parsedData = parseCSV(e.target.result);
+          const mapped = Object.keys(HEADER_MAP).filter(k => parsedData.headers.includes(k)).length;
+          showStatus(`${parsedData.headers.length}개 컬럼 인식 · ${mapped}개 헤더 변환 대상`, 'info');
+          document.getElementById('convert-btn').disabled = false;
+        } catch (err) {
+          showStatus('CSV 파싱 실패: ' + err.message, 'error');
+        }
+      };
+      reader.readAsText(file, 'UTF-8');
+    }
+
+    function parseCSV(text) {
+      const lines = text.trim().split('\n');
+      const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+      const rows = lines.slice(1).map(line =>
+        line.split(',').map(v => v.trim().replace(/^"|"$/g, ''))
+      );
+      return { headers, rows };
+    }
+
+    function toCSV(headers, rows) {
+      const escape = v => `"${v.replace(/"/g, '""')}"`;
+      const lines = [headers.map(escape).join(',')];
+      rows.forEach(row => lines.push(row.map(escape).join(',')));
+      return lines.join('\n');
+    }
+
+    document.getElementById('convert-btn').addEventListener('click', () => {
+      if (!parsedData) return;
+
+      const newHeaders = parsedData.headers.map(h => HEADER_MAP[h] || h);
+      const csv = toCSV(newHeaders, parsedData.rows);
+      const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'outlook_contacts.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+
+      showStatus('변환 완료! 파일이 다운로드됐습니다.', 'success');
+    });
+  </script>
+</body>
+</html>
